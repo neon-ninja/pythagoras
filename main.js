@@ -77,7 +77,7 @@ function readTheme() {
   const g = (n) => cs.getPropertyValue(n).trim();
   theme = {
     ink: g('--ink'), muted: g('--muted'), water: g('--water'), accent: g('--accent'),
-    glass: g('--glass'), tri: g('--tri'), bg: g('--bg'),
+    glass: g('--glass'), bg: g('--bg'),
     waterRgb: hexToRgb(g('--water')), deepRgb: hexToRgb(g('--water-deep')),
   };
 }
@@ -86,7 +86,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', readTheme)
 
 /* ------------------------------------------------------------------ world */
 
-let geom, sim, fillPts, fillTarget, display, presetIndex = 0;
+let geom, sim, fillPts, fillTarget, unitArea, display, presetIndex = 0;
 let rd; // render data
 
 function setShape(thetaDeg, pIndex = -1) {
@@ -98,11 +98,16 @@ function setShape(thetaDeg, pIndex = -1) {
   geom = buildGeometry(thetaDeg, { c: C_SIM, h: H });
   sim = new FlipFluid(geom, { maxParticles: 16000 });
 
-  // Water: exactly enough for square c² plus the two tiny corner openings.
-  const r = sim.r;
-  fillTarget = Math.round((C_SIM * C_SIM + geom.wedgeArea) / sim.areaPerParticle);
-  fillPts = hexLattice(0, geom.width, geom.P[1] - C_SIM + r, geom.height, sim.spacing,
-    (x, y) => sampleSDF(geom.sdf, x, y) < -0.9 * r);
+  // Water: exactly what fills square c² (a packed lattice of particles, bottom row first).
+  // Packed 2% tighter than rest: standing water settles about that much under its own
+  // weight, and a² and b² have sharp tips where even 1% too little would show.
+  const r = sim.r, sqC = geom.squares.c;
+  fillPts = hexLattice(0, geom.width, sqC.S[1] - C_SIM + r, sqC.S[1], sim.spacing / Math.sqrt(1.02), (x, y) =>
+    sampleSDF(geom.sdf, x, y) < -0.9 * r && geom.classify(x, y) === 0 &&
+    (x - sqC.S[0]) * sqC.n[0] + (y - sqC.S[1]) * sqC.n[1] >= 0.9 * r);
+  fillTarget = fillPts.length / 2;
+  unitArea = (C_SIM * C_SIM) / fillTarget; // area of water each particle stands for
+  sim.setCapacity(fillTarget);
 
   // Numbers shown in the panel
   if (pIndex >= 0) {
@@ -263,14 +268,13 @@ function draw() {
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  // squares: faint glass
+  // squares and triangle: faint glass
   if (squaresAlpha > 0) {
     ctx.globalAlpha = squaresAlpha;
     ctx.fillStyle = theme.glass;
     ctx.beginPath();
     polyPath(geom.outer);
-    polyPath(geom.hole);
-    ctx.fill('evenodd');
+    ctx.fill();
     ctx.globalAlpha = 1;
   }
 
@@ -280,8 +284,7 @@ function draw() {
     ctx.save();
     ctx.beginPath();
     polyPath(geom.outer);
-    polyPath(geom.hole);
-    ctx.clip('evenodd');
+    ctx.clip();
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(rd.off, -rd.hr / 2, -rd.hr / 2, rd.nxN * rd.hr, rd.nyN * rd.hr);
@@ -303,16 +306,8 @@ function draw() {
     ctx.globalAlpha = 1;
   }
 
-  // triangle (solid). Once the squares exist, its two sharp corners are open.
-  const tri = st >= 1 ? geom.hole : [geom.P, geom.Q, geom.R];
-  ctx.beginPath();
-  polyPath(tri);
-  if (st >= 1) {
-    ctx.globalAlpha = squaresAlpha;
-    ctx.fillStyle = theme.tri;
-    ctx.fill();
-    ctx.globalAlpha = 1;
-  }
+  // triangle: drawn complete, and water passes straight through it
+  const tri = geom.tri;
   ctx.strokeStyle = theme.ink;
   ctx.lineWidth = 2.6 * dpr * px;
   if (triProgress < 1) {
@@ -597,7 +592,7 @@ function countWater() {
 
 function updateMeters() {
   countWater();
-  const unit = sim.areaPerParticle * display.k * display.k;
+  const unit = unitArea * display.k * display.k;
   const sq = { a: display.sq[0], b: display.sq[1], c: display.sq[2] };
   for (const k of ['a', 'b', 'c']) {
     // the simulation is a particle approximation; don't show 101% for a full square

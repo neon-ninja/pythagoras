@@ -30,16 +30,18 @@ function signedArea(poly) {
 }
 
 /**
- * Build the container: three squares on the sides of a right triangle, joined
- * by small openings where the triangle's acute corners are cut away.
+ * Build the container: three squares on the sides of a right triangle. The triangle
+ * itself is open too, but it behaves like a sieve with no depth (see `enforceMembranes`):
+ * water falls straight through it, yet can neither rise into it nor rest in it.
  *
  * Body frame: hypotenuse from P=(0,0) to Q=(c,0), right angle at R above it.
  * `thetaDeg` is the angle at P, so |PR| = c·cos θ (side a) and |QR| = c·sin θ (side b).
  * Returned coordinates are *local grid* coordinates (grid origin at 0,0).
+ *
+ * Vessels: 0 = square c², 1 = square a², 2 = square b², 3 = the triangle.
  */
-export function buildGeometry(thetaDeg, { c = 5, h = 0.1, margin = 4, opening = 0.09 } = {}) {
+export function buildGeometry(thetaDeg, { c = 5, h = 0.1, margin = 4 } = {}) {
   const th = (thetaDeg * Math.PI) / 180;
-  const thQ = Math.PI / 2 - th;
   const a = c * Math.cos(th);
   const b = c * Math.sin(th);
   const add = (p, d, s) => [p[0] + d[0] * s, p[1] + d[1] * s];
@@ -53,19 +55,9 @@ export function buildGeometry(thetaDeg, { c = 5, h = 0.1, margin = 4, opening = 
   const uPQ = unit(P, Q), uQR = unit(Q, R), uRP = unit(R, P);
   const nC = out(uPQ), nB = out(uQR), nA = out(uRP);
 
-  // Openings: cut the two acute corners off the (solid) triangle so each outer
-  // square connects to the hypotenuse square. Sized so the cut is ~w0 wide.
-  const w0 = opening * c;
-  const dP = Math.min(w0 / (2 * Math.sin(th / 2)), 0.4 * a, 0.3 * c);
-  const dQ = Math.min(w0 / (2 * Math.sin(thQ / 2)), 0.4 * b, 0.3 * c);
-
-  // Outer boundary of the union of the three squares (CCW)…
+  // Outline of the three squares and the triangle between them (CCW)
   let outer = [add(P, nC, c), add(Q, nC, c), Q, add(Q, nB, b), add(R, nB, b), R, add(R, nA, a), add(P, nA, a), P];
-  // …minus the solid triangle with its two acute corners cut off.
-  let hole = [add(P, uPQ, dP), add(Q, uPQ, -dQ), add(Q, uQR, dQ), R, add(P, uRP, -dP)];
-
   const sqDefs = { c: [P, uPQ, nC, c], a: [R, uRP, nA, a], b: [Q, uQR, nB, b] };
-  const wedgeArea = 0.5 * dP * dP * Math.sin(th) + 0.5 * dQ * dQ * Math.sin(thQ);
 
   // Local grid frame
   let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
@@ -78,24 +70,41 @@ export function buildGeometry(thetaDeg, { c = 5, h = 0.1, margin = 4, opening = 
   const ox = minx - margin * h, oy = miny - margin * h;
   const shift = (p) => [p[0] - ox, p[1] - oy];
   outer = outer.map(shift);
-  hole = hole.map(shift);
   P = shift(P); Q = shift(Q); R = shift(R);
 
   const squares = {};
   for (const k of ['a', 'b', 'c']) {
     const [S0, u, n, L] = sqDefs[k];
     const S = shift(S0);
+    // Each square's first side (from S along u) is the triangle side it stands on,
+    // and n points from the triangle into the square.
     squares[k] = {
       S, u, n, L,
       poly: [S, add(S, u, L), add(add(S, u, L), n, L), add(S, n, L)],
       center: add(add(S, u, L / 2), n, L / 2),
     };
   }
+  const vessels = [squares.c, squares.a, squares.b];
   const G = [(P[0] + Q[0] + R[0]) / 3, (P[1] + Q[1] + R[1]) / 3];
+
+  /** Which vessel a point is in (0–3), or -1 outside. */
+  const classify = (x, y) => {
+    let inTri = true;
+    for (let k = 0; k < 3; k++) {
+      const q = vessels[k];
+      const t = (x - q.S[0]) * q.n[0] + (y - q.S[1]) * q.n[1];
+      if (t > 0) {
+        inTri = false;
+        const s = (x - q.S[0]) * q.u[0] + (y - q.S[1]) * q.u[1];
+        if (s >= 0 && s <= q.L && t <= q.L) return k;
+      }
+    }
+    return inTri ? 3 : -1;
+  };
 
   const geom = {
     c, a, b, theta: th, h, nx, ny, width: nx * h, height: ny * h,
-    P, Q, R, G, outer, hole, squares, wedgeArea, dP, dQ,
+    P, Q, R, G, outer, tri: [P, Q, R], squares, vessels, classify,
   };
   geom.sdf = buildSDF(geom);
   return geom;
@@ -106,7 +115,7 @@ function buildSDF(geom) {
   const hs = geom.h / 2;
   const snx = 2 * geom.nx + 1, sny = 2 * geom.ny + 1;
   const segs = [];
-  for (const [poly, isHole] of [[geom.outer, false], [geom.hole, true]]) {
+  for (const [poly, isHole] of [[geom.outer, false]]) {
     const ccw = signedArea(poly) > 0;
     for (let i = 0; i < poly.length; i++) {
       const p = poly[i], q = poly[(i + 1) % poly.length];
@@ -134,7 +143,7 @@ function buildSDF(geom) {
         if (dd < best) { best = dd; bcx = cx; bcy = cy; bs = s; }
       }
       const dist = Math.sqrt(best);
-      const inside = pointInPoly(x, y, geom.outer) && !pointInPoly(x, y, geom.hole);
+      const inside = pointInPoly(x, y, geom.outer);
       const k = j * snx + i;
       d[k] = inside ? -dist : dist;
       if (dist > 1e-7) {
@@ -192,13 +201,25 @@ export class FlipFluid {
     this.prevU = new Float64Array(n);
     this.prevV = new Float64Array(n);
     this.s = new Float64Array(n);
-    this.uMask = new Float32Array(n);
-    this.vMask = new Float32Array(n);
+    // face weights for the pressure solve (1 open, 0 wall); membranes switch per step
+    this.wuBase = new Float64Array(n);
+    this.wvBase = new Float64Array(n);
+    this.wu = new Float64Array(n);
+    this.wv = new Float64Array(n);
+    this.vessel = new Int8Array(n).fill(-1);
+    this.own = new Uint16Array(n);
+    this.gdir = [0, -1];
+    this.vesselCount = new Int32Array(4);
     this.cellType = new Uint8Array(n);
     this.density = new Float64Array(n);
     this.fluidCells = new Int32Array(n);
     // pressure solve (MIC(0)-PCG) work arrays
     for (const k of ['Ad', 'Ax', 'Ay', 'precon', 'p', 'pPrev', 'q', 'qPrev', 'rhs', 'res', 'zv', 'dv2', 'qv']) this[k] = new Float64Array(n);
+    this.comp = new Int32Array(n);
+    this.fluidCells2 = new Int32Array(n);
+    this.sealed = new Uint8Array(n);
+    this.compSum = new Float64Array(n);
+    this.compCnt = new Int32Array(n);
     this.fast = true; // separate particles / correct density once per step instead of per substep
     this.compressStiffness = 3.0;
     this.expandStiffness = 1.5;
@@ -208,6 +229,9 @@ export class FlipFluid {
     this.r = particleRadius * h;
     this.spacing = 2 * this.r; // rest lattice spacing
     this.areaPerParticle = this.spacing * this.spacing * Math.sqrt(3) / 2;
+    // How many particles each square holds when full (the triangle holds none for good).
+    // setCapacity() replaces this with exact numbers once the app knows its water.
+    this.capacity = [...geom.vessels.map((q) => Math.round((q.L * q.L) / this.areaPerParticle)), Infinity];
     this.restDensity = (h * h) / this.areaPerParticle;
     // Particles may pack a little tighter than the rest lattice, so that the grid's
     // density correction (not random packing) is what fixes the water's volume.
@@ -215,6 +239,7 @@ export class FlipFluid {
     this.maxParticles = maxParticles;
     this.pos = new Float32Array(2 * maxParticles);
     this.vel = new Float32Array(2 * maxParticles);
+    this.pv = new Uint8Array(maxParticles); // which vessel each particle is in
     this.numParticles = 0;
 
     // spatial hash for particle separation
@@ -233,17 +258,46 @@ export class FlipFluid {
       for (let j = 0; j < ny; j++) {
         const border = i === 0 || j === 0 || i === nx - 1 || j === ny - 1;
         const dc = sdf.d[(2 * j + 1) * sdf.snx + (2 * i + 1)];
-        this.s[i * ny + j] = !border && dc < 0 ? 1 : 0;
+        const ves = geom.classify((i + 0.5) * h, (j + 0.5) * h);
+        const open = !border && dc < 0 && ves >= 0;
+        this.s[i * ny + j] = open ? 1 : 0;
+        this.vessel[i * ny + j] = open ? ves : -1;
       }
     }
+    // Faces inside one vessel are open. Faces between the triangle and a square are
+    // membranes, opened each step only for water falling from the upper side.
+    const mem = [];
+    const V = geom.vessels;
+    const addFace = (isU, k, A, B) => {
+      const base = isU ? this.wuBase : this.wvBase;
+      if (!this.s[A] || !this.s[B]) return;
+      const va = this.vessel[A], vb = this.vessel[B];
+      if (va === vb) { base[k] = 1; return; }
+      if (va !== 3 && vb !== 3) return; // squares only touch at a corner: wall
+      const nrm = va === 3 ? V[vb].n : [-V[va].n[0], -V[va].n[1]]; // from A's vessel into B's
+      mem.push([isU ? 1 : 0, k, A, B, nrm[0], nrm[1]]);
+    };
     for (let i = 0; i < nx; i++) {
       for (let j = 0; j < ny; j++) {
         const k = i * ny + j;
-        this.uMask[k] = i > 0 && this.s[k] && this.s[k - ny] ? 1 : 0;
-        this.vMask[k] = j > 0 && this.s[k] && this.s[k - 1] ? 1 : 0;
+        if (i > 0) addFace(true, k, k - ny, k);
+        if (j > 0) addFace(false, k, k - 1, k);
       }
     }
+    this.numMem = mem.length;
+    this.memIsU = Uint8Array.from(mem.map((m) => m[0]));
+    this.memFace = Int32Array.from(mem.map((m) => m[1]));
+    this.memA = Int32Array.from(mem.map((m) => m[2]));
+    this.memB = Int32Array.from(mem.map((m) => m[3]));
+    this.memNx = Float64Array.from(mem.map((m) => m[4]));
+    this.memNy = Float64Array.from(mem.map((m) => m[5]));
 
+  }
+
+  /** Particles in a full c²; a² and b² get their share by area. */
+  setCapacity(fullC) {
+    const V = this.geom.vessels, c2 = V[0].L * V[0].L;
+    this.capacity = [fullC, ...[1, 2].map((k) => Math.round((fullC * V[k].L * V[k].L) / c2)), Infinity];
   }
 
   clear() {
@@ -258,6 +312,7 @@ export class FlipFluid {
     if (this.numParticles >= this.maxParticles) return;
     const i = this.numParticles++;
     this.pos[2 * i] = x; this.pos[2 * i + 1] = y;
+    this.pv[i] = Math.max(0, this.geom.classify(x, y));
     this.vel[2 * i] = vx; this.vel[2 * i + 1] = vy;
   }
 
@@ -267,18 +322,23 @@ export class FlipFluid {
    */
   step(dt, f, { substeps = 2, pressureIters = 30, separationIters = 1, flipRatio = 0.9, tolerance = 1e-3, densityIters = 15 } = {}) {
     if (this.numParticles === 0) return;
+    const gl = Math.hypot(f.gx, f.gy) || 1;
+    this.gdir[0] = f.gx / gl;
+    this.gdir[1] = f.gy / gl;
     const sdt = dt / substeps;
     for (let s = 0; s < substeps; s++) {
       const last = s === substeps - 1;
       this.integrate(sdt, f);
       if (s === 0 || !this.fast) this.pushApart(separationIters);
       this.collide();
+      this.enforceMembranes();
       this.toGrid();
       this.updateDensity();
       this.solve(pressureIters, sdt, tolerance);
       this.toParticles(flipRatio);
       if (!this.fast) this.correctDensity(sdt, densityIters, 1e-2);
       else if (last) this.correctDensity(dt, densityIters, 1e-2);
+      if (!this.fast || last) this.enforceMembranes();
     }
   }
 
@@ -378,6 +438,137 @@ export class FlipFluid {
     }
   }
 
+  /**
+   * The triangle's sides are one-way: a particle may cross one only going downhill
+   * (into the side that is lower, given the current gravity) and only into water
+   * that isn't already full. Anything else is put back where it came from. So water
+   * pours through the triangle but never climbs into it or gets stuck in it.
+   */
+  enforceMembranes() {
+    const V = this.geom.vessels, classify = this.geom.classify;
+    const pos = this.pos, vel = this.vel, pv = this.pv, r = this.r;
+    const gx = this.gdir[0], gy = this.gdir[1], TH = 0.02;
+    const count = this.vesselCount, cap = this.capacity;
+    count.fill(0);
+    for (let i = 0; i < this.numParticles; i++) count[pv[i]]++;
+    const seep = 1.5 * r;
+    for (let i = 0; i < this.numParticles; i++) {
+      let x = pos[2 * i], y = pos[2 * i + 1];
+      const v = pv[i], w = classify(x, y);
+      if (w < 0) continue;
+      if (w === v) {
+        // Water resting on a triangle side, with water on the other side too, seeps
+        // through it (downhill only). The sieve has no depth, so nothing holds it back.
+        // Otherwise a closed side is a wall: keep a particle radius away from it.
+        if (v === 3) {
+          for (let k = 0; k < 3; k++) {
+            const q = V[k];
+            const t = (x - q.S[0]) * q.n[0] + (y - q.S[1]) * q.n[1];
+            if (t < -seep) continue;
+            const sp = (x - q.S[0]) * q.u[0] + (y - q.S[1]) * q.u[1];
+            if (sp < r || sp > q.L - r) continue;
+            if (q.n[0] * gx + q.n[1] * gy > TH && count[k] < cap[k]) {
+              x += q.n[0] * (r - t);
+              y += q.n[1] * (r - t);
+              pv[i] = k;
+              count[3]--;
+              count[k]++;
+              break;
+            }
+            if (t > -r) {
+              x -= q.n[0] * (t + r);
+              y -= q.n[1] * (t + r);
+              const vn = vel[2 * i] * q.n[0] + vel[2 * i + 1] * q.n[1];
+              if (vn > 0) { vel[2 * i] -= vn * q.n[0]; vel[2 * i + 1] -= vn * q.n[1]; }
+            }
+          }
+        } else {
+          const q = V[v];
+          const t = (x - q.S[0]) * q.n[0] + (y - q.S[1]) * q.n[1];
+          const sp = (x - q.S[0]) * q.u[0] + (y - q.S[1]) * q.u[1];
+          if (t < seep && sp >= r && sp <= q.L - r) {
+            if (-(q.n[0] * gx + q.n[1] * gy) > TH) {
+              x -= q.n[0] * (t + r);
+              y -= q.n[1] * (t + r);
+              pv[i] = 3;
+              count[v]--;
+              count[3]++;
+            } else if (t < r) {
+              x += q.n[0] * (r - t);
+              y += q.n[1] * (r - t);
+              const vn = vel[2 * i] * q.n[0] + vel[2 * i + 1] * q.n[1];
+              if (vn < 0) { vel[2 * i] -= vn * q.n[0]; vel[2 * i + 1] -= vn * q.n[1]; }
+            }
+          }
+        }
+        pos[2 * i] = x;
+        pos[2 * i + 1] = y;
+        continue;
+      }
+      let ok;
+      if (v === 3) {
+        const q = V[w];
+        ok = q.n[0] * gx + q.n[1] * gy > TH;
+      } else if (w === 3) {
+        const q = V[v];
+        ok = -(q.n[0] * gx + q.n[1] * gy) > TH;
+      } else {
+        ok = -(V[v].n[0] * gx + V[v].n[1] * gy) > TH && V[w].n[0] * gx + V[w].n[1] * gy > TH;
+      }
+      // A square is closed except for its triangle side, so while it holds less than
+      // its area's worth there is room in it: incoming water just pushes the rest up.
+      if (ok && count[w] < cap[w]) {
+        pv[i] = w;
+        count[v]--;
+        count[w]++;
+        continue;
+      }
+      if (w === v) continue;
+      if (v === 3) {
+        // back up into the triangle
+        const q = V[w];
+        const t = (x - q.S[0]) * q.n[0] + (y - q.S[1]) * q.n[1];
+        x -= q.n[0] * (t + r);
+        y -= q.n[1] * (t + r);
+        const vn = vel[2 * i] * q.n[0] + vel[2 * i + 1] * q.n[1];
+        if (vn > 0) { vel[2 * i] -= vn * q.n[0]; vel[2 * i + 1] -= vn * q.n[1]; }
+      } else {
+        // back into its square, at least r clear of the triangle side
+        const q = V[v];
+        let s = (x - q.S[0]) * q.u[0] + (y - q.S[1]) * q.u[1];
+        let t = (x - q.S[0]) * q.n[0] + (y - q.S[1]) * q.n[1];
+        s = clamp(s, r, q.L - r);
+        t = clamp(t, r, q.L - r);
+        x = q.S[0] + q.u[0] * s + q.n[0] * t;
+        y = q.S[1] + q.u[1] * s + q.n[1] * t;
+        const vn = vel[2 * i] * q.n[0] + vel[2 * i + 1] * q.n[1];
+        if (vn < 0) { vel[2 * i] -= vn * q.n[0]; vel[2 * i + 1] -= vn * q.n[1]; }
+      }
+      pos[2 * i] = x;
+      pos[2 * i + 1] = y;
+    }
+  }
+
+  /**
+   * Open a membrane face when there is water on its upper side to fall through it into
+   * empty space below (in a vessel with room); otherwise it is a wall for the pressure
+   * solve, and water crosses it by seeping (see enforceMembranes).
+   */
+  updateMembranes() {
+    this.wu.set(this.wuBase);
+    this.wv.set(this.wvBase);
+    const gx = this.gdir[0], gy = this.gdir[1], own = this.own, ves = this.vessel, ct = this.cellType;
+    const count = this.vesselCount, cap = this.capacity;
+    for (let m = 0; m < this.numMem; m++) {
+      const d = this.memNx[m] * gx + this.memNy[m] * gy;
+      let open = 0;
+      const A = this.memA[m], B = this.memB[m];
+      if (d > 0.02) open = own[A] > 0 && ct[B] === AIR && count[ves[B]] < cap[ves[B]] ? 1 : 0;
+      else if (d < -0.02) open = own[B] > 0 && ct[A] === AIR && count[ves[A]] < cap[ves[A]] ? 1 : 0;
+      (this.memIsU[m] ? this.wu : this.wv)[this.memFace[m]] = open;
+    }
+  }
+
   toGrid() {
     const n = this.ny, h = this.h, h1 = this.invH, h2 = 0.5 * h;
     const nx = this.nx, ny = this.ny;
@@ -385,14 +576,17 @@ export class FlipFluid {
     this.prevU.set(this.u);
     this.prevV.set(this.v);
     this.du.fill(0); this.dv.fill(0); this.u.fill(0); this.v.fill(0);
-    const ct = this.cellType, s = this.s;
+    const ct = this.cellType, s = this.s, own = this.own, ves = this.vessel, pv = this.pv;
     for (let i = 0; i < this.numCells; i++) ct[i] = s[i] === 0 ? SOLID : AIR;
+    own.fill(0);
     for (let i = 0; i < np; i++) {
       const xi = clamp(Math.floor(pos[2 * i] * h1), 0, nx - 1);
       const yi = clamp(Math.floor(pos[2 * i + 1] * h1), 0, ny - 1);
       const c = xi * n + yi;
       if (ct[c] === AIR) ct[c] = FLUID;
+      if (ves[c] === pv[i]) own[c]++;
     }
+    this.updateMembranes();
     let nf = 0;
     for (let i = 0; i < this.numCells; i++) if (ct[i] === FLUID) this.fluidCells[nf++] = i;
     this.numFluid = nf;
@@ -419,7 +613,7 @@ export class FlipFluid {
         f[n2] += pv * d2; w[n2] += d2;
         f[n3] += pv * d3; w[n3] += d3;
       }
-      const mask = comp === 0 ? this.uMask : this.vMask;
+      const mask = comp === 0 ? this.wu : this.wv;
       for (let i = 0; i < f.length; i++) {
         if (w[i] > 0) f[i] /= w[i];
         f[i] *= mask[i]; // walls are at rest in the body frame
@@ -450,18 +644,46 @@ export class FlipFluid {
 
   /** Build the pressure Poisson matrix and MIC(0) preconditioner for the current fluid cells. */
   buildSystem() {
-    const n = this.ny, s = this.s, ct = this.cellType;
+    const n = this.ny, wu = this.wu, wv = this.wv, ct = this.cellType;
     const cells = this.fluidCells, nf = this.numFluid;
     const Ad = this.Ad, Ax = this.Ax, Ay = this.Ay, pc = this.precon;
     Ax.fill(0);
     Ay.fill(0);
     for (let f = 0; f < nf; f++) {
       const c = cells[f];
-      const diag = s[c - n] + s[c + n] + s[c - 1] + s[c + 1];
+      const diag = wu[c] + wu[c + n] + wv[c] + wv[c + 1];
       Ad[c] = diag === 0 ? 1 : diag;
-      if (ct[c + n] === FLUID) Ax[c] = -1;
-      if (ct[c + 1] === FLUID) Ay[c] = -1;
+      if (ct[c + n] === FLUID) Ax[c] = -wu[c + n];
+      if (ct[c + 1] === FLUID) Ay[c] = -wv[c + 1];
     }
+    // Find bodies of water sealed off from air (e.g. a brim-full square under a closed
+    // triangle side). Their pressure is only defined up to a constant, so pcg() must
+    // remove the average of the right-hand side there or the solve has no solution.
+    const comp = this.comp, stack = this.fluidCells2;
+    comp.fill(-1);
+    let ncomp = 0;
+    const sealed = this.sealed;
+    for (let f = 0; f < nf; f++) {
+      const c0 = cells[f];
+      if (comp[c0] >= 0) continue;
+      let top = 0, airy = false;
+      stack[top++] = c0;
+      comp[c0] = ncomp;
+      while (top > 0) {
+        const c = stack[--top];
+        const nb = [c - n, c + n, c - 1, c + 1];
+        const w = [wu[c], wu[c + n], wv[c], wv[c + 1]];
+        for (let k = 0; k < 4; k++) {
+          if (!w[k]) continue;
+          const d = nb[k];
+          if (ct[d] === AIR) airy = true;
+          else if (ct[d] === FLUID && comp[d] < 0) { comp[d] = ncomp; stack[top++] = d; }
+        }
+      }
+      sealed[ncomp++] = airy ? 0 : 1;
+    }
+    this.numComp = ncomp;
+
     const tau = 0.97, sigma = 0.25;
     for (let f = 0; f < nf; f++) {
       const c = cells[f], l = c - n, b = c - 1;
@@ -493,6 +715,14 @@ export class FlipFluid {
         z[c] = (q[c] - Ax[c] * pc[c] * z[c + n] - Ay[c] * pc[c] * z[c + 1]) * pc[c];
       }
     };
+    // make the system solvable on sealed bodies of water (zero-mean right-hand side)
+    const comp = this.comp, sealed = this.sealed, csum = this.compSum, ccnt = this.compCnt;
+    let anySealed = false;
+    for (let k = 0; k < this.numComp; k++) { csum[k] = 0; ccnt[k] = 0; if (sealed[k]) anySealed = true; }
+    if (anySealed) {
+      for (let f = 0; f < nf; f++) { const c = cells[f], k = comp[c]; if (sealed[k]) { csum[k] += rhs[c]; ccnt[k]++; } }
+      for (let f = 0; f < nf; f++) { const c = cells[f], k = comp[c]; if (sealed[k]) rhs[c] -= csum[k] / ccnt[k]; }
+    }
     let bmax = 0;
     for (let f = 0; f < nf; f++) {
       const c = cells[f];
@@ -544,13 +774,13 @@ export class FlipFluid {
 
   /** Add the face-velocity change produced by cell pressures x to (fu, fv). */
   applyPressure(x, fu, fv) {
-    const n = this.ny, s = this.s, cells = this.fluidCells;
+    const n = this.ny, wu = this.wu, wv = this.wv, cells = this.fluidCells;
     for (let f = 0; f < this.numFluid; f++) {
       const c = cells[f], p = x[c];
-      fu[c] -= s[c - n] * p;
-      fu[c + n] += s[c + n] * p;
-      fv[c] -= s[c - 1] * p;
-      fv[c + 1] += s[c + 1] * p;
+      fu[c] -= wu[c] * p;
+      fu[c + n] += wu[c + n] * p;
+      fv[c] -= wv[c] * p;
+      fv[c + 1] += wv[c + 1] * p;
     }
   }
 
@@ -583,11 +813,13 @@ export class FlipFluid {
     const cells = this.fluidCells, nf = this.numFluid, rhs = this.rhs;
     const kc = (this.compressStiffness * h) / dt / rest;
     const ke = (this.expandStiffness * h) / dt / rest;
+    const wu = this.wu, wv = this.wv;
     for (let f = 0; f < nf; f++) {
       const c = cells[f];
       const comp = dens[c] - rest;
       if (comp > 0) rhs[c] = kc * comp;
-      else if (ct[c - n] !== AIR && ct[c + n] !== AIR && ct[c - 1] !== AIR && ct[c + 1] !== AIR) rhs[c] = ke * comp;
+      else if ((!wu[c] || ct[c - n] !== AIR) && (!wu[c + n] || ct[c + n] !== AIR) &&
+        (!wv[c] || ct[c - 1] !== AIR) && (!wv[c + 1] || ct[c + 1] !== AIR)) rhs[c] = ke * comp; // interior: no open face to air
       else rhs[c] = 0;
     }
     this.pcg(rhs, this.q, this.qPrev, maxIters, tolerance);
