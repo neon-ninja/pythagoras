@@ -23,6 +23,10 @@ then visit <http://localhost:8000>.
 - **Rotate 180°** (or press space) to flip it again. The water flows back into c².
 - Drag the figure to turn it by hand. The water sloshes, including the rotating-frame
   (centrifugal, Coriolis and Euler) forces.
+- On a phone, the phone is the apparatus: the figure stays put on the screen and the water
+  falls towards the real ground, so you tilt or turn the phone to tip it. Android turns this
+  on automatically. iOS asks for motion access first, so tap **Use phone tilt**.
+  **Phone tilt: on/off** switches it.
 - Pick a different triangle (3·4·5, 5·12·13, 8·15·17, 1·1·√2) or set any angle.
 - The meters show how much water is in each square, counted from the particles.
 

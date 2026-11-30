@@ -226,7 +226,7 @@ function layout() {
   if (!geom) return;
   let R = 0;
   for (const p of geom.outer) R = Math.max(R, Math.hypot(p[0] - geom.G[0], p[1] - geom.G[1]));
-  const bottomPad = 34 * view.dpr; // room for the hint line
+  const bottomPad = (tiltBtn.hidden ? 34 : 50) * view.dpr; // room for the hint row
   view.scale = Math.min(view.w, view.h - bottomPad) / 2 / (R * 1.05);
   view.cx = view.w / 2;
   view.cy = (view.h - bottomPad) / 2;
@@ -421,7 +421,7 @@ const state = {
   stage: 0, stageT: 0, auto: true, free: false, paused: false,
   theta: 0, thetaTarget: 0, omega: 0, alpha: 0,
   rot: null, fill: null, flowT: 0, settleT: 0, finalBack: false,
-  dragging: false, lastAngle: 0,
+  dragging: false, lastAngle: 0, worldPrev: 0,
 };
 
 function resetStory(stage = 0) {
@@ -431,6 +431,8 @@ function resetStory(stage = 0) {
     theta: 0, thetaTarget: 0, omega: 0, alpha: 0,
     rot: null, fill: null, flowT: 0, settleT: 0, finalBack: false,
   });
+  state.worldPrev = tilt.value;
+  tilt.stageRef = tilt.value;
   rd.dirty = true;
   updateCaption();
   updateMeters();
@@ -439,7 +441,31 @@ function resetStory(stage = 0) {
 function setStage(n) {
   state.stage = n;
   state.stageT = 0;
+  tilt.stageRef = tilt.value;
   updateCaption();
+}
+
+function enterFreePlay() {
+  state.rot = null;
+  state.auto = false;
+  state.free = true;
+  updateCaption();
+}
+
+let capHTML = '';
+function setCaption(html) {
+  if (html === capHTML) return;
+  capHTML = html;
+  capText.innerHTML = html;
+}
+
+function freeCaption() {
+  const n = sim.numParticles;
+  if (n > 0 && waterSpawned()) {
+    if (counts.c < 0.03 * n && counts.a + counts.b > 0.9 * n) return 'The water from <i>c</i>² exactly fills <i>a</i>² + <i>b</i>²';
+    if (counts.a + counts.b < 0.03 * n && counts.c > 0.9 * n) return 'All of it fits back in <i>c</i>²';
+  }
+  return tilt.enabled ? 'Free play: tilt your phone, or drag the figure' : 'Free play: turn the figure any way you like';
 }
 
 function updateCaption() {
@@ -447,11 +473,11 @@ function updateCaption() {
   if (state.free) {
     capNum.textContent = '↻';
     capNum.classList.add('free');
-    capText.textContent = 'Free play: turn the figure any way you like';
+    setCaption(freeCaption());
   } else {
     capNum.textContent = String(n + 1);
     capNum.classList.remove('free');
-    capText.innerHTML = n === 6 && state.finalBack ? STEP_BACK : STEPS[n];
+    setCaption(n === 6 && state.finalBack ? STEP_BACK : STEPS[n]);
   }
   [...stepsEl.children].forEach((li, i) => {
     li.classList.toggle('active', !state.free && i === n);
@@ -500,7 +526,6 @@ function tick(dt) {
     spawnUpTo(Math.floor(fillTarget * clamp(state.fill.t / FILL_TIME, 0, 1)));
   }
 
-  const prev = state.theta;
   if (state.rot) {
     const r = state.rot;
     r.t += dt;
@@ -511,18 +536,26 @@ function tick(dt) {
       state.rot = null;
       state.flowT = 0;
       state.settleT = 0;
-      state.finalBack = Math.cos(state.theta) > 0;
+      state.finalBack = Math.cos(state.theta + tilt.value) > 0;
       setStage(5);
     }
   } else {
     state.theta += (state.thetaTarget - state.theta) * (1 - Math.exp(-dt * 14));
   }
-  const omega = (state.theta - prev) / dt;
+  // The figure's angle in the world = its angle on screen + how far the phone is turned.
+  tickTilt(dt);
+  const th = state.theta + tilt.value;
+  const omega = (th - state.worldPrev) / dt;
+  state.worldPrev = th;
   const alphaRaw = (omega - state.omega) / dt;
   state.omega = clamp(omega, -3, 3);
   state.alpha += (clamp(alphaRaw, -30, 30) - state.alpha) * 0.5;
 
-  const th = state.theta;
+  // turning the phone a long way takes over from the storyboard
+  if (tilt.enabled && !state.free && !state.rot && state.stage >= 2 && Math.abs(tilt.value - tilt.stageRef) > 0.6) {
+    enterFreePlay();
+  }
+
   sim.step(dt, {
     gx: -GRAVITY * Math.sin(th), gy: -GRAVITY * Math.cos(th),
     omega: state.omega, alpha: state.alpha, cx: geom.G[0], cy: geom.G[1],
@@ -572,6 +605,7 @@ function updateMeters() {
     meters[k].fill.style.width = ((amount / sq[k]) * 100).toFixed(1) + '%';
     meters[k].val.innerHTML = `<b>${amount.toFixed(1)}</b> / ${sq[k].toFixed(display.digits)}`;
   }
+  if (state.free) setCaption(freeCaption());
 }
 
 /* ------------------------------------------------------------------ input */
@@ -587,12 +621,9 @@ canvas.addEventListener('pointerdown', (e) => {
   if (state.stage < 1) setStage(1);
   state.dragging = true;
   state.lastAngle = pointerAngle(e);
-  state.rot = null;
-  state.auto = false;
-  state.free = true;
   canvas.setPointerCapture(e.pointerId);
   canvas.classList.add('dragging');
-  updateCaption();
+  enterFreePlay();
 });
 canvas.addEventListener('pointermove', (e) => {
   if (!state.dragging) return;
@@ -650,6 +681,102 @@ function applyPendingAngle() {
   setShape(idx >= 0 ? presetAngle(PRESETS[idx]) : v, idx);
 }
 
+/* ------------------------------------------------------------------ phone tilt */
+
+// On a phone, the phone *is* the apparatus: the figure stays put on the screen and the
+// simulation's gravity follows the real downward direction in the plane of the screen.
+const DEG = Math.PI / 180;
+const TWO_PI = 2 * Math.PI;
+const tiltBtn = $('tiltBtn'), hint = $('hint');
+const tilt = {
+  // iOS only hands out motion data after a tap and a permission prompt
+  needsPermission: typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function',
+  touch: matchMedia('(pointer: coarse)').matches,
+  available: false, // a sensor has reported
+  enabled: false,
+  userOff: false,
+  target: 0,        // screen's turn from upright (unwrapped), from the sensor
+  value: 0,         // smoothed version used by the simulation
+  lastPsi: null,
+  stageRef: 0,
+};
+
+function screenAngle() {
+  const so = screen.orientation;
+  if (so && typeof so.angle === 'number') return so.angle * DEG;
+  return typeof window.orientation === 'number' ? window.orientation * DEG : 0;
+}
+
+function onOrientation(e) {
+  if (!tilt.touch || e.beta == null || e.gamma == null) return;
+  if (!tilt.available) {
+    tilt.available = true;
+    if (!tilt.userOff) tilt.enabled = true;
+    updateTiltUI();
+  }
+  // Gravity in device coordinates (x right, y up the screen) from the W3C Euler angles…
+  const b = e.beta * DEG, g = e.gamma * DEG;
+  const dx = Math.cos(b) * Math.sin(g), dy = -Math.sin(b);
+  // …then into page coordinates, which turn with the screen in landscape.
+  const a = screenAngle(), ca = Math.cos(a), sa = Math.sin(a);
+  const px = ca * dx - sa * dy, py = sa * dx + ca * dy;
+  // Phone lying flat: the in-screen direction is just noise, so keep the last one.
+  if (Math.hypot(px, py) < 0.25) return;
+  const psi = Math.atan2(-px, -py); // 0 when the phone is upright, + when turned anticlockwise
+  if (tilt.lastPsi === null) {
+    tilt.target = psi;
+  } else {
+    let d = psi - tilt.lastPsi;
+    if (d > Math.PI) d -= TWO_PI;
+    if (d < -Math.PI) d += TWO_PI;
+    tilt.target += d;
+  }
+  tilt.lastPsi = psi;
+}
+window.addEventListener('deviceorientation', onOrientation);
+
+function tickTilt(dt) {
+  // when switched off, settle back to the nearest upright-equivalent angle
+  const goal = tilt.enabled ? tilt.target : Math.round(tilt.value / TWO_PI) * TWO_PI;
+  tilt.value += (goal - tilt.value) * (1 - Math.exp(-dt / 0.08));
+}
+
+function updateTiltUI() {
+  const wasHidden = tiltBtn.hidden;
+  tiltBtn.hidden = !(tilt.available || (tilt.needsPermission && tilt.touch));
+  tiltBtn.textContent = tilt.enabled ? 'Phone tilt: on' : tilt.available ? 'Phone tilt: off' : 'Use phone tilt';
+  tiltBtn.setAttribute('aria-pressed', String(tilt.enabled));
+  hint.textContent = tilt.enabled ? 'Tilt your phone, or drag the figure' : 'Drag the figure to turn it yourself';
+  if (wasHidden !== tiltBtn.hidden) layout();
+  if (state.free) updateCaption();
+}
+
+tiltBtn.addEventListener('click', async () => {
+  if (tilt.enabled) {
+    tilt.enabled = false;
+    tilt.userOff = true;
+    updateTiltUI();
+    return;
+  }
+  if (tilt.needsPermission) {
+    try {
+      if ((await DeviceOrientationEvent.requestPermission()) !== 'granted') {
+        hint.textContent = 'Motion access was declined';
+        return;
+      }
+    } catch {
+      hint.textContent = 'Phone tilt isn’t available here';
+      return;
+    }
+  }
+  tilt.userOff = false;
+  tilt.enabled = true;
+  // don't spin through whole turns made while tilt was off
+  tilt.target -= Math.round((tilt.target - tilt.value) / TWO_PI) * TWO_PI;
+  updateTiltUI();
+});
+updateTiltUI();
+
 /* ------------------------------------------------------------------ loop */
 
 let last = performance.now(), acc = 0, frameNo = 0;
@@ -673,4 +800,4 @@ resetStory(0);
 requestAnimationFrame(frame);
 
 // handy for debugging from the console
-window.pythagoras = { state, get sim() { return sim; }, get geom() { return geom; }, counts };
+window.pythagoras = { state, tilt, get sim() { return sim; }, get geom() { return geom; }, counts };

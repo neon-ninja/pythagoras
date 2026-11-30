@@ -138,15 +138,30 @@
       cursor: grab;
     }
     canvas.dragging { cursor: grabbing; }
-    .hint {
+    .hint-row {
       position: absolute;
-      left: 0; right: 0; bottom: 14px;
+      left: 0; right: 0; bottom: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 6px 10px;
+      padding: 0 16px;
+      pointer-events: none;
+    }
+    .hint {
       margin: 0;
       text-align: center;
       font-size: 13px;
       color: var(--muted);
-      pointer-events: none;
     }
+    .pill {
+      pointer-events: auto;
+      padding: 6px 12px;
+      font-size: 13px;
+      border-radius: 999px;
+    }
+    .pill[aria-pressed="true"] { background: var(--water); border-color: var(--water); color: #fff; }
 
     .panel {
       background: var(--panel);
@@ -291,7 +306,10 @@
       <div class="caption" aria-live="polite"><span class="num" id="capNum">1</span><span class="text" id="capText">Triangle</span></div>
       <div class="canvas-wrap" id="wrap">
         <canvas id="view" role="img" aria-label="Water simulation: a right triangle with a square on each side. Water fills the square on the hypotenuse, then the figure rotates and the water flows into the two smaller squares, filling them exactly."></canvas>
-        <p class="hint" id="hint">Drag the figure to turn it yourself</p>
+        <div class="hint-row">
+          <p class="hint" id="hint">Drag the figure to turn it yourself</p>
+          <button class="pill" id="tiltBtn" aria-pressed="false" hidden>Use phone tilt</button>
+        </div>
       </div>
     </section>
 
@@ -327,6 +345,7 @@
         <h2>How it works</h2>
         <p>The water is a 2D FLIP fluid simulation: thousands of particles carry the water's motion, and a grid keeps it incompressible, so its area never changes.</p>
         <p>The three squares form one sealed container. They connect through small gaps at the triangle's two sharp corners, and the figure turns about the green ×.</p>
+        <p>On a phone, the water falls towards the real ground: tilt or turn the phone to tip it.</p>
       </section>
     </aside>
   </main>
