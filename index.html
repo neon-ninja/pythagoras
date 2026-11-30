@@ -1,23 +1,335 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Pythagorean Theorem with Fluid Dynamics</title>
-    <style>
-        body { margin: 0; }
-        canvas { display: block; }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pythagoras in Water</title>
+  <meta name="description" content="An interactive fluid simulation of the rotating water model of Pythagoras' theorem: the water that fills the square on the hypotenuse exactly fills the squares on the other two sides.">
+  <style>
+    :root {
+      --bg: #f7f6f2;
+      --panel: #ffffff;
+      --ink: #1c1d21;
+      --muted: #6c6f78;
+      --line: #e3e1da;
+      --water: #4fb9ef;
+      --water-deep: #2f9fe0;
+      --accent: #43b05c;
+      --glass: #eef6fb;
+      --tri: #ecebe6;
+      --btn: #f0efea;
+      --btn-hover: #e6e4dd;
+      --primary: #1c1d21;
+      --primary-ink: #ffffff;
+      color-scheme: light;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #0f1419;
+        --panel: #151b22;
+        --ink: #e8ecf1;
+        --muted: #8e98a4;
+        --line: #26303b;
+        --water: #3fb2ee;
+        --water-deep: #2a93d6;
+        --accent: #5fcf78;
+        --glass: #142330;
+        --tri: #1d252e;
+        --btn: #1f2730;
+        --btn-hover: #28323d;
+        --primary: #e8ecf1;
+        --primary-ink: #0f1419;
+        color-scheme: dark;
+      }
+    }
+    :root[data-theme="dark"] {
+      --bg: #0f1419;
+      --panel: #151b22;
+      --ink: #e8ecf1;
+      --muted: #8e98a4;
+      --line: #26303b;
+      --water: #3fb2ee;
+      --water-deep: #2a93d6;
+      --accent: #5fcf78;
+      --glass: #142330;
+      --tri: #1d252e;
+      --btn: #1f2730;
+      --btn-hover: #28323d;
+      --primary: #e8ecf1;
+      --primary-ink: #0f1419;
+      color-scheme: dark;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      background: var(--bg);
+      color: var(--ink);
+      font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+    .math { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif; }
+    .math i { font-style: italic; }
+
+    header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding: 18px 24px 14px;
+      border-bottom: 1px solid var(--line);
+    }
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+    header .formula { margin: 0; font-size: 22px; }
+
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 340px;
+      min-height: 0;
+    }
+
+    .stage {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      min-height: 560px;
+    }
+    .caption {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 24px 0;
+      min-height: 60px;
+      font-size: 19px;
+      font-weight: 550;
+    }
+    .caption .num {
+      flex: none;
+      display: inline-grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: var(--water);
+      color: #fff;
+      font-size: 15px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .caption .num.free { background: var(--muted); }
+    .caption .text { transition: opacity .25s; }
+    .canvas-wrap { position: relative; flex: 1; min-height: 0; }
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+      cursor: grab;
+    }
+    canvas.dragging { cursor: grabbing; }
+    .hint {
+      position: absolute;
+      left: 0; right: 0; bottom: 14px;
+      margin: 0;
+      text-align: center;
+      font-size: 13px;
+      color: var(--muted);
+      pointer-events: none;
+    }
+
+    .panel {
+      background: var(--panel);
+      border-left: 1px solid var(--line);
+      padding: 20px 22px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 26px;
+      overflow-y: auto;
+    }
+    .panel h2 {
+      margin: 0 0 10px;
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    button {
+      font: inherit;
+      font-weight: 550;
+      color: var(--ink);
+      background: var(--btn);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 9px 12px;
+      cursor: pointer;
+      transition: background .15s, transform .05s;
+    }
+    button:hover { background: var(--btn-hover); }
+    button:active { transform: translateY(1px); }
+    button:focus-visible { outline: 2px solid var(--water); outline-offset: 2px; }
+    button.primary {
+      grid-column: 1 / -1;
+      background: var(--primary);
+      color: var(--primary-ink);
+      border-color: var(--primary);
+      padding: 12px;
+      font-size: 16px;
+    }
+    button.primary:hover { opacity: .9; background: var(--primary); }
+    button.primary.invite { animation: invite 1.6s ease-in-out infinite; }
+    @keyframes invite {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(79, 185, 239, 0); }
+      50% { box-shadow: 0 0 0 6px rgba(79, 185, 239, .35); }
+    }
+
+    .meter {
+      display: grid;
+      grid-template-columns: 34px 1fr 86px;
+      align-items: center;
+      gap: 10px;
+      margin: 9px 0;
+    }
+    .meter .lbl { font-size: 19px; }
+    .meter .track {
+      position: relative;
+      height: 14px;
+      border-radius: 7px;
+      background: var(--glass);
+      border: 1px solid var(--line);
+      overflow: hidden;
+    }
+    .meter .fill {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 0;
+      background: var(--water);
+      border-radius: 7px 0 0 7px;
+    }
+    .meter .val {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .meter .val b { color: var(--ink); font-weight: 600; }
+    .eq {
+      margin: 14px 0 0;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      text-align: center;
+      font-size: 19px;
+    }
+    .eq .nums { display: block; margin-top: 2px; font-size: 17px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .chips button { padding: 6px 10px; font-size: 14px; border-radius: 999px; }
+    .chips button[aria-pressed="true"] { background: var(--water); border-color: var(--water); color: #fff; }
+    label.slider { display: block; font-size: 14px; color: var(--muted); }
+    label.slider output { color: var(--ink); font-variant-numeric: tabular-nums; }
+    input[type=range] { width: 100%; margin-top: 8px; accent-color: var(--water); }
+
+    .steps { margin: 0; padding: 0; list-style: none; counter-reset: step; }
+    .steps li {
+      counter-increment: step;
+      position: relative;
+      padding: 5px 0 5px 34px;
+      color: var(--muted);
+      font-size: 14px;
+      transition: color .2s;
+    }
+    .steps li::before {
+      content: counter(step);
+      position: absolute;
+      left: 0; top: 4px;
+      width: 22px; height: 22px;
+      border-radius: 50%;
+      display: grid; place-items: center;
+      font-size: 12px; font-weight: 650;
+      border: 1px solid var(--line);
+      background: var(--panel);
+    }
+    .steps li.done { color: var(--ink); }
+    .steps li.done::before { border-color: var(--water); color: var(--water); }
+    .steps li.active { color: var(--ink); font-weight: 600; }
+    .steps li.active::before { background: var(--water); border-color: var(--water); color: #fff; }
+
+    .about { font-size: 13px; color: var(--muted); margin: 0; }
+    .about p { margin: 0 0 8px; }
+
+    @media (max-width: 880px) {
+      main { grid-template-columns: 1fr; }
+      .stage { min-height: 0; height: min(86vh, calc(100vw + 120px)); }
+      .panel { border-left: none; border-top: 1px solid var(--line); padding: 18px 16px 28px; }
+      header { padding: 14px 16px 10px; }
+      .caption { padding: 12px 16px 0; font-size: 17px; }
+    }
+  </style>
 </head>
 <body>
-    <script type="importmap">
-        {
-            "imports": {
-                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
-            }
-        }
-    </script>
-    <script type="module" src="main.js"></script>
+  <header>
+    <h1>Pythagoras in water</h1>
+    <p class="formula math"><i>a</i>² + <i>b</i>² = <i>c</i>²</p>
+  </header>
+  <main>
+    <section class="stage" aria-label="Simulation">
+      <div class="caption" aria-live="polite"><span class="num" id="capNum">1</span><span class="text" id="capText">Triangle</span></div>
+      <div class="canvas-wrap" id="wrap">
+        <canvas id="view" role="img" aria-label="Water simulation: a right triangle with a square on each side. Water fills the square on the hypotenuse, then the figure rotates and the water flows into the two smaller squares, filling them exactly."></canvas>
+        <p class="hint" id="hint">Drag the figure to turn it yourself</p>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <div class="controls">
+        <button class="primary" id="flip" title="Shortcut: space">Rotate 180°</button>
+        <button id="pause">Pause</button>
+        <button id="replay">Replay</button>
+      </div>
+
+      <section>
+        <h2>Water in each square</h2>
+        <div class="meter" id="m-c"><span class="lbl math"><i>c</i>²</span><span class="track"><span class="fill"></span></span><span class="val"></span></div>
+        <div class="meter" id="m-a"><span class="lbl math"><i>a</i>²</span><span class="track"><span class="fill"></span></span><span class="val"></span></div>
+        <div class="meter" id="m-b"><span class="lbl math"><i>b</i>²</span><span class="track"><span class="fill"></span></span><span class="val"></span></div>
+        <p class="eq math"><i>a</i>² + <i>b</i>² = <i>c</i>²<span class="nums" id="eqNums"></span></p>
+      </section>
+
+      <section>
+        <h2>Triangle</h2>
+        <div class="chips" id="presets"></div>
+        <label class="slider">Angle at the left corner: <output id="angleOut"></output>
+          <input type="range" id="angle" min="20" max="70" step="0.1">
+        </label>
+      </section>
+
+      <section>
+        <h2>Storyboard</h2>
+        <ol class="steps" id="steps"></ol>
+      </section>
+
+      <section class="about">
+        <h2>How it works</h2>
+        <p>The water is a 2D FLIP fluid simulation: thousands of particles carry the water's motion, and a grid keeps it incompressible, so its area never changes.</p>
+        <p>The three squares form one sealed container. They connect through small gaps at the triangle's two sharp corners, and the figure turns about the green ×.</p>
+      </section>
+    </aside>
+  </main>
+  <script type="module" src="main.js"></script>
 </body>
 </html>
